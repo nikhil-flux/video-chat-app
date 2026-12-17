@@ -16,12 +16,20 @@ const messageInput = document.getElementById('message-input');
 const sendBtn = document.getElementById('send-btn');
 const chatToggleBtn = document.getElementById('chat-toggle-btn');
 const closeChatBtn = document.getElementById('close-chat-btn');
+const participantsSection = document.getElementById('participants-section');
+const participantsList = document.getElementById('participants-list');
+const participantsTitle = document.getElementById('participants-title');
+const participantsToggleBtn = document.getElementById('participants-toggle-btn');
+const closeParticipantsBtn = document.getElementById('close-participants-btn');
+const muteBtn = document.getElementById('mute-btn');
+const videoBtn = document.getElementById('video-btn');
 
 let localStream;
 let roomId;
 let userName;
-const peers = {};
-const userNames = {};
+let peers = {};
+let userNames = {};
+let lastParticipantCount = 1;
 
 const configuration = {
     iceServers: [{ urls: 'stun:stun.l.google.com:19302' }]
@@ -131,6 +139,80 @@ socket.on('signal', async (data) => {
     }
 });
 
+// Participants panel
+function renderParticipants(participants) {
+    participantsList.innerHTML = '';
+
+    participants.forEach((p) => {
+        const item = document.createElement('li');
+        item.className = 'participant';
+
+        const avatar = document.createElement('div');
+        avatar.className = 'participant-avatar';
+        avatar.textContent = (p.name || '?').charAt(0).toUpperCase();
+
+        const name = document.createElement('div');
+        name.className = 'participant-name';
+        name.textContent = p.id === socket.id ? p.name + ' (You)' : p.name;
+
+        const status = document.createElement('div');
+        status.className = 'participant-status';
+
+        const mic = document.createElement('span');
+        mic.textContent = p.micOn ? '🎤' : '🔇';
+        mic.title = p.micOn ? 'Mic on' : 'Muted';
+        if (!p.micOn) mic.className = 'off';
+
+        const cam = document.createElement('span');
+        cam.textContent = p.camOn ? '📷' : '🚫';
+        cam.title = p.camOn ? 'Camera on' : 'Camera off';
+        if (!p.camOn) cam.className = 'off';
+
+        status.appendChild(mic);
+        status.appendChild(cam);
+        item.appendChild(avatar);
+        item.appendChild(name);
+        item.appendChild(status);
+        participantsList.appendChild(item);
+    });
+
+    const label = 'Participants (' + participants.length + ')';
+    participantsTitle.textContent = label;
+    if (participantsSection.style.display === 'none') {
+        participantsToggleBtn.textContent = label;
+    } else {
+        participantsToggleBtn.textContent = 'Hide ' + label;
+    }
+}
+
+socket.on('participants-update', (participants) => {
+    lastParticipantCount = participants.length;
+    renderParticipants(participants);
+});
+
+function setParticipantsOpen(open) {
+    participantsSection.style.display = open ? 'flex' : 'none';
+    participantsToggleBtn.textContent =
+        (open ? 'Hide ' : '') + 'Participants (' + lastParticipantCount + ')';
+}
+
+participantsToggleBtn.onclick = () => {
+    setParticipantsOpen(participantsSection.style.display === 'none');
+};
+
+closeParticipantsBtn.onclick = () => setParticipantsOpen(false);
+
+// Tell the server whether our mic / camera are on, so everyone's list stays up to date
+function sendMediaState() {
+    if (!localStream) return;
+    const audioTrack = localStream.getAudioTracks()[0];
+    const videoTrack = localStream.getVideoTracks()[0];
+    socket.emit('media-state', {
+        micOn: audioTrack ? audioTrack.enabled : false,
+        camOn: videoTrack ? videoTrack.enabled : false
+    });
+}
+
 // Chat functionality
 socket.on('receive-message', (data) => {
     displayMessage(data.message, data.senderName, false);
@@ -188,16 +270,18 @@ closeChatBtn.onclick = () => {
     chatToggleBtn.textContent = 'Open Chat';
 };
 
-document.getElementById('mute-btn').onclick = () => {
+muteBtn.onclick = () => {
     const audioTrack = localStream.getAudioTracks()[0];
     audioTrack.enabled = !audioTrack.enabled;
-    document.getElementById('mute-btn').innerText = audioTrack.enabled ? 'Mute Mic' : 'Unmute Mic';
+    muteBtn.innerText = audioTrack.enabled ? 'Mute Mic' : 'Unmute Mic';
+    sendMediaState();
 };
 
-document.getElementById('video-btn').onclick = () => {
+videoBtn.onclick = () => {
     const videoTrack = localStream.getVideoTracks()[0];
     videoTrack.enabled = !videoTrack.enabled;
-    document.getElementById('video-btn').innerText = videoTrack.enabled ? 'Turn Off Camera' : 'Turn On Camera';
+    videoBtn.innerText = videoTrack.enabled ? 'Turn Off Camera' : 'Turn On Camera';
+    sendMediaState();
 };
 
 document.getElementById('end-call-btn').onclick = () => {
@@ -216,13 +300,18 @@ document.getElementById('end-call-btn').onclick = () => {
     // Notify others in the room that you're leaving
     socket.emit('user-disconnected', roomId);
     
-    // Leave the room
-    socket.off();
+    // Forget everyone from this call so a new join starts clean
+    // (we keep the socket listeners so the next join still works)
+    peers = {};
+    userNames = {};
+    participantsList.innerHTML = '';
     
     // Reset and go back to join screen
     joinScreen.style.display = 'flex';
     videoChat.style.display = 'none';
     chatSection.style.display = 'none';
+    participantsSection.style.display = 'none';
+    chatToggleBtn.textContent = 'Open Chat';
     roomId = null;
     userName = null;
 };
@@ -236,13 +325,21 @@ joinBtn.onclick = async () => {
     
     await initLocalMedia();
     
-    // Wrap local video in container
-    const localContainer = document.createElement('div');
-    localContainer.className = 'video-container';
-    localContainer.id = 'local-container';
-    localVideo.parentNode.insertBefore(localContainer, localVideo);
-    localContainer.appendChild(localVideo);
+    // Wrap local video in container (only the first time)
+    if (!document.getElementById('local-container')) {
+        const localContainer = document.createElement('div');
+        localContainer.className = 'video-container';
+        localContainer.id = 'local-container';
+        localVideo.parentNode.insertBefore(localContainer, localVideo);
+        localContainer.appendChild(localVideo);
+    }
     localNameDisplay.textContent = userName;
+
+    // Fresh call: mic and camera start on
+    muteBtn.innerText = 'Mute Mic';
+    videoBtn.innerText = 'Turn Off Camera';
+    lastParticipantCount = 1;
+    setParticipantsOpen(false);
     
     joinScreen.style.display = 'none';
     videoChat.style.display = 'block';

@@ -19,6 +19,7 @@
                 <div id="controls">
                     <button id="mute-btn">Mute Mic</button>
                     <button id="video-btn">Turn Off Camera</button>
+                    <button id="participants-toggle-btn">Participants (1)</button>
                     <button id="chat-toggle-btn">Open Chat</button>
                     <button id="end-call-btn">End Call</button>
                 </div>
@@ -28,6 +29,14 @@
                         <div id="local-name" class="video-name"></div>
                     </div>
                 </div>
+            </div>
+
+            <div id="participants-section" style="display: none;">
+                <div id="participants-header">
+                    <h3 id="participants-title">Participants (1)</h3>
+                    <button id="close-participants-btn">×</button>
+                </div>
+                <ul id="participants-list"></ul>
             </div>
 
             <div id="chat-section" style="display: none;">
